@@ -1,16 +1,21 @@
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_gamecontroller.h>
 #include <SDL2/SDL_stdinc.h>
+#include <boost/asio.hpp>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
-#include <boost/asio.hpp>
 #include <string>
 
 
 
 namespace asio = boost::asio;
+
+static uint8_t encode_axis(Sint16 value)
+{
+    return static_cast<uint8_t>(value / 4096) & 0x0F;
+}
 
 
 int main() {
@@ -33,6 +38,7 @@ int main() {
         return 1;
     }
     // Enable extended HIDAPI reports for PS4 over Bluetooth (rumble, gyro, LED)
+    SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS4_RUMBLE, "1");
 
     if (SDL_Init(SDL_INIT_GAMECONTROLLER | SDL_INIT_SENSOR) < 0) {
@@ -90,45 +96,44 @@ int main() {
                     break;
 
                 case SDL_CONTROLLERAXISMOTION:
-                    if (std::abs(e.caxis.value) > DEADZONE) {
-                        Sint16 x = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX);
-                        Sint16 y = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY);
+                {
+                    const Sint16 x = SDL_GameControllerGetAxis(
+                        pad, SDL_CONTROLLER_AXIS_LEFTX);
+                    const Sint16 y = SDL_GameControllerGetAxis(
+                        pad, SDL_CONTROLLER_AXIS_LEFTY);
 
-                        if (std::abs(x) > DEADZONE)
-                        {
-                            if (x > 0)
-                            {
-                                std::string tx_message = "a";
-                                asio::write(serial, asio::buffer(tx_message));
-                                std::printf("move left\n");
-                            }
-                            if (x < 0)
-                            {
-                                std::string tx_message = "d";
-                                asio::write(serial, asio::buffer(tx_message));
-                                std::printf("move right\n");
-                            }
+                    if (std::abs(x) > DEADZONE) {
+                        if (x > 0) {
+                            std::printf("move left\n");
+                        } else {
+                            std::printf("move right\n");
                         }
-                        if (std::abs(y) > DEADZONE)
-                        {
-                            if (y > 0)
-                            {
-                                std::string tx_message = "s";
-                                asio::write(serial, asio::buffer(tx_message));
-                                std::printf("move down\n");
-                            }
-                            if (y < 0)
-                            {
-                                std::string tx_message = "w";
-                                asio::write(serial, asio::buffer(tx_message));
-                                std::printf("move up\n");
-                            }
-                        }
-
-
                     }
-                    break;
-            }
+                    if (std::abs(y) > DEADZONE) {
+                        if (y > 0) {
+                            std::printf("move down\n");
+                        } else {
+                            std::printf("move up\n");
+                        }
+                    }
+
+                    const uint8_t payload = static_cast<uint8_t>((encode_axis(x) << 4) | encode_axis(y));
+
+                    boost::system::error_code ec;
+                    do {
+                        asio::write(serial, asio::buffer(&payload, sizeof(payload)), ec);
+                    } while (ec == asio::error::interrupted);
+
+                    if (ec) {
+                        std::cerr << "Serial write error: " << ec.message() << '\n';
+                        running = false;
+                        break;
+                    }
+
+                    std::printf("Joystick payload: 0x%02X\n",
+                        static_cast<unsigned>(payload)); 
+                }
+        }
         }
         SDL_Delay(10);
     }
